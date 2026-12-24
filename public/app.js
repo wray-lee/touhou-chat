@@ -53,7 +53,7 @@ async function talks() {
   $('state').textContent = on ? '开放中。有密钥的人能说话，所有人都能看。' : '现在没开放，只能看以前的对局。'
   $('talks').replaceChildren(...d.talks.map(t => {
     const li = el('li'), b = el('button', t.name)
-    b.append(el('small', t.busy ? 'Claude 正在答' : t.n + ' 条', t.busy ? 'busy' : ''))
+    b.append(el('small', t.busy ? '{BOT_NAME} 正在答' : t.n + ' 条', t.busy ? 'busy' : ''))
     if (t.id === open) b.setAttribute('aria-current', 'true')
     b.onclick = () => show(t.id)
     li.append(b)
@@ -69,11 +69,11 @@ async function talk() {
   if (id !== open) return
   if (first !== null && d.first !== first) { clear(); first = d.first; return talk() } // the admin started this one over
   first = d.first; name = d.name; busy = !!d.live
-  $('who').textContent = name + ' 对 Claude'
+  $('who').textContent = name + ' 对 {BOT_NAME}'
   const wide = getComputedStyle(box).overflowY === 'auto', low = box.scrollHeight - box.scrollTop - box.clientHeight < 80
   box.querySelector('.now')?.remove()
-  for (const m of d.msgs) { if (m.id <= last) continue; /* two refreshes can overlap */ box.append(turn(m.role === 'user' ? name : m.role === 'claude' ? 'Claude' : '提示', m.text, m.role === 'claude' ? m.looked : null, m.at)); last = m.id }
-  if (d.live) { const t = turn('Claude', d.live.text || '在想', d.live.looked); t.classList.add('now'); t.setAttribute('aria-hidden', 'true'); box.append(t) }
+  for (const m of d.msgs) { if (m.id <= last) continue; /* two refreshes can overlap */ box.append(turn(m.role === 'user' ? name : m.role === 'claude' ? '{BOT_NAME}' : '提示', m.text, m.role === 'claude' ? m.looked : null, m.at)); last = m.id }
+  if (d.live) { const t = turn('{BOT_NAME}', d.live.text || '在想', d.live.looked); t.classList.add('now'); t.setAttribute('aria-hidden', 'true'); box.append(t) }
   if (!last && !d.live) box.replaceChildren(el('p', '这一局还没开始。'))
   else box.querySelector(':scope > p')?.remove()
   if (wide && low) box.scrollTop = box.scrollHeight

@@ -5,6 +5,10 @@ services:
     init: true
     ports: ["127.0.0.1:8078:8080"] # keep it on localhost and put HTTPS in front, see nginx.conf
     env_file: .env
+    environment: # change these in .env
+      MODEL: ${MODEL:-opus}
+      EFFORT: ${EFFORT:-high}
+      BOT_NAME: ${BOT_NAME:-Claude}
     volumes: ["data:/data"]
     read_only: true
     tmpfs: ["/tmp:size=64m"]

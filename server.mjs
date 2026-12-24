@@ -2,17 +2,22 @@
 import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
 const DATA = process.env.DATA_DIR || '/data'
 const ADMIN = process.env.ADMIN_KEY || ''
 if (ADMIN.length < 24) throw new Error('ADMIN_KEY must be at least 24 characters')
-const CLAUDE = process.env.CLAUDE_BIN || 'claude'
+const CLAUDE = process.env.CLAUDE_BIN || 'claude', MODEL = process.env.MODEL || 'opus', EFFORT = process.env.EFFORT || 'high', BOT_NAME = process.env.BOT_NAME || 'Claude'
+// Claude Code only warns about a wrong effort and then uses its default
+if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(EFFORT)) throw new Error('EFFORT must be low, medium, high, xhigh or max')
+if (!/^[\p{L}\p{N} ._-]{1,30}$/u.test(BOT_NAME)) throw new Error('BOT_NAME: 1 to 30 letters, digits, spaces, dots, _ or -') // it goes into HTML and JS
+const named = f => readFileSync(f, 'utf8').replaceAll('{BOT_NAME}', BOT_NAME)
 const WIKIS = ['thbwiki.cc', 'en.touhouwiki.net', 'dic.nicovideo.jp', 'dic.pixiv.net', 'ja.wikipedia.org']
 const PARALLEL = 2, RUN_MS = 5 * 60_000, MAX_TEXT = 2000
 
 for (const d of ['home', 'claude', 'empty']) mkdirSync(DATA + '/' + d, { recursive: true })
+writeFileSync(DATA + '/prompt.md', named(process.env.CONTEXT || '/app/context.md'))
 const db = new DatabaseSync(DATA + '/chat.db')
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS keys(id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1, daily INTEGER NOT NULL, day TEXT NOT NULL DEFAULT '', used INTEGER NOT NULL DEFAULT 0, session TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0);
@@ -31,12 +36,12 @@ const live = new Map() // key id -> { text, looked, child }
 const stop = id => { live.get(id)?.child.kill('SIGKILL'); live.delete(id) }
 
 function ask(key, text) {
-  const args = ['-p', '--model', 'opus', '--effort', 'high', '--system-prompt-file', process.env.CONTEXT || '/app/context.md',
+  const args = ['-p', '--model', MODEL, '--effort', EFFORT, '--system-prompt-file', DATA + '/prompt.md',
     '--tools', 'WebSearch,WebFetch', '--allowedTools', ['WebSearch', ...WIKIS.map(d => `WebFetch(domain:${d})`)].join(','), '--permission-mode', 'dontAsk',
     '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
     key.started ? '--resume' : '--session-id', key.session]
-  const { PATH, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL, CLAUDE_CODE_WEB_SEARCH_MODEL } = process.env
-  const env = { PATH, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL, CLAUDE_CODE_WEB_SEARCH_MODEL,
+  const pass = Object.entries(process.env).filter(([k]) => /^(PATH|ANTHROPIC_BASE_URL|ANTHROPIC_DEFAULT_[A-Z]+_MODEL|CLAUDE_CODE_WEB_SEARCH_MODEL)$/.test(k))
+  const env = { ...Object.fromEntries(pass),
     ANTHROPIC_AUTH_TOKEN: conf('token'), HOME: DATA + '/home', CLAUDE_CONFIG_DIR: DATA + '/claude', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' }
   const child = spawn(CLAUDE, args, { cwd: DATA + '/empty', env, stdio: ['pipe', 'pipe', 'pipe'] })
   const me = { text: '', looked: [], child }, asked = new Map()
@@ -128,7 +133,7 @@ const routes = {
   },
 }
 
-const page = (f, type) => ({ body: readFileSync(new URL('./public/' + f, import.meta.url)), type })
+const page = (f, type) => ({ body: named(new URL('./public/' + f, import.meta.url)), type })
 const files = { '/': page('index.html', 'text/html'), '/admin': page('admin.html', 'text/html'), '/style.css': page('style.css', 'text/css'), '/app.js': page('app.js', 'text/javascript'), '/admin.js': page('admin.js', 'text/javascript') }
 
 async function body(req) {

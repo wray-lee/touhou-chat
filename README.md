@@ -1,6 +1,6 @@
 # 和 Claude 比东方
 
-给同好会用的聊天页：Claude 带着一叠东方 Project 角色卡，和会员比谁更懂东方。拿到密钥的人能对话，其他人只能看。
+给同好会用的聊天页：Claude（或你换上的别的模型）带着一叠东方 Project 角色卡，和会员比谁更懂东方。拿到密钥的人能对话，其他人只能看。
 
 - 一个密钥对应一个 Claude Code 会话，上下文一直接着。
 - Claude 能搜索网页，也能打开几个东方 wiki。搜了什么、打开了哪一页，页面上都会显示。
@@ -31,9 +31,23 @@ docker compose pull && docker compose up -d
 
 聊天记录、密钥和网关 token 都在 `data` 卷里。`docker compose down -v` 会把它们一起删掉。
 
+## 换模型
+
+改 `.env`，再跑一次 `docker compose up -d`：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `MODEL` | `opus` | 网关认识的模型名。`opus`、`sonnet`、`haiku` 是 Claude Code 自带的别名 |
+| `EFFORT` | `high` | `low`、`medium`、`high`、`xhigh`、`max`，写错会拒绝启动 |
+| `BOT_NAME` | `Claude` | 页面和 system prompt 里的名字，换模型时一起改 |
+
+网关要支持 Anthropic 的 `web_search` 工具，搜索才有结果；不支持的话照样能聊，只是搜不到。搜索和读网页想用别的模型，见 `.env.example` 里的可选项。
+
+已有的对局会接着原来的上下文，由新模型继续答。
+
 ## 换成自己的角色
 
-整份 system prompt 就是 `context/context.md`。不想重新构建的话，在 `compose.yml` 的 `volumes` 里加一项 `./context.md:/app/context.md:ro`。
+整份 system prompt 就是 `context/context.md`，里面的 `{BOT_NAME}` 会换成上面的名字。不想重新构建的话，在 `compose.yml` 的 `volumes` 里加一项 `./context.md:/app/context.md:ro`。
 
 ## 自己构建
 
