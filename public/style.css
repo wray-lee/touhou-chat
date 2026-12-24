@@ -24,6 +24,7 @@ section { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-
 .turn .looked { margin: .5rem 0 0; }
 ol.looked { padding-left: 1.25rem; overflow-wrap: anywhere; }
 .looked ul { margin: 0; padding-left: 1.25rem; }
+.looked img { display: block; height: 14rem; max-width: 100%; object-fit: contain; object-position: left; margin: .25rem 0; }
 .looked summary { cursor: pointer; min-height: 1.75rem; }
 .now b { color: var(--red); }
 form { padding-top: .75rem; }

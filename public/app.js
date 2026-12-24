@@ -21,7 +21,8 @@ function steps(looked, done) {
   for (const s of looked) {
     const li = el('li'), end = s.state === 'busy' ? (done ? '，没等到结果' : '，进行中') : s.state === 'failed' ? '，没成功' : ''
     if (s.search) li.append('搜索「' + s.search + '」' + (end || '，找到 ' + s.hits.length + ' 个网页'))
-    else li.append('打开 ', link(s.open, s.open), end)
+    else { let t = s.open; try { t = decodeURI(t) } catch {}; li.append('打开 ', link(s.open, t), end) }
+    if (s.pic) { const i = el('img'); i.src = '/pic?id=' + s.pic; i.alt = '{BOT_NAME} 看的那张图'; const a = el('a'); a.href = i.src; a.target = '_blank'; a.append(i); li.append(a) }
     if (done && s.hits.length) {
       const d = el('details'), ul = el('ul')
       d.append(el('summary', '看搜到的网页'), ul)
