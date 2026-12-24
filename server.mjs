@@ -152,7 +152,7 @@ http.createServer(async (req, res) => {
     // the browser asks for the admin key itself; every POST needs a JSON body, so another site cannot ride on that login
     if (/^\/(api\/)?admin/.test(url.pathname)) {
       const given = Buffer.from(String(req.headers.authorization || '').replace(/^Basic /i, ''), 'base64').toString('utf8')
-      if (!same(given, 'admin:' + ADMIN)) { res.setHeader('WWW-Authenticate', 'Basic realm="admin", charset="UTF-8"'); throw new Fail(401, '要先登录。') }
+      if (!same(given.slice(given.indexOf(':') + 1), ADMIN)) /* any user name */ { res.setHeader('WWW-Authenticate', 'Basic realm="admin", charset="UTF-8"'); throw new Fail(401, '要先登录。') }
     }
     if (req.method === 'GET' && f) return send(200, f.type, f.body)
     const h = routes[req.method + ' ' + url.pathname]

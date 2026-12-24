@@ -16,7 +16,8 @@ const gateway = http.createServer(async (q, s) => {
   e('message_stop', {}); s.end()
 }).listen(18099, '127.0.0.1')
 const call = async (path, body, headers) => { const r = await fetch(URL + path, body && { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }); assert.equal(r.status, 200, path); return r.json() }
-const admin = { authorization: 'Basic ' + btoa('admin:' + ADMIN_KEY) }
+const admin = { authorization: 'Basic ' + btoa(':' + ADMIN_KEY) }
+for (const w of [':', ':wrong', ADMIN_KEY + ':']) assert.equal((await fetch(URL + '/admin', { headers: { authorization: 'Basic ' + btoa(w) } })).status, 401, w)
 await call('/api/admin/token', { token: 'not-a-real-token' }, admin)
 await call('/api/admin/service', { on: true }, admin)
 const { key } = await call('/api/admin/new', { name: 't', daily: 1 }, admin)
