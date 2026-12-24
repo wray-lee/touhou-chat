@@ -15,8 +15,17 @@ if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(EFFORT)) throw new Error
 if (!/^[\p{L}\p{N} ._-]{1,30}$/u.test(BOT_NAME)) throw new Error('BOT_NAME: 1 to 30 letters, digits, spaces, dots, _ or -') // it goes into HTML and JS
 const named = f => readFileSync(f, 'utf8').replaceAll('{BOT_NAME}', BOT_NAME)
 const WIKIS = ['thbwiki.cc', 'upload.thbwiki.cc', 'zh.moegirl.org.cn', 'storage.moegirl.org.cn', 'commons.wikimedia.org', 'upload.wikimedia.org', 'en.touhouwiki.net', 'dic.nicovideo.jp', 'dic.pixiv.net', 'ja.wikipedia.org']
-// asked for its hardest question, a model asks the same one in nearly every talk; a random work with each message prevents that
-const WORKS = '旧作（《灵异传》到《怪绮谈》） 红魔乡 妖妖梦 萃梦想 永夜抄 花映塚 风神录 绯想天 地灵殿 星莲船 神灵庙 心绮楼 辉针城 深秘录 绀珠传 凭依华 天空璋 鬼形兽 刚欲异闻 虹龙洞 兽王园 锦上京 文花帖 求闻史纪 求闻口授 香霖堂 三月精 儚月抄 茨歌仙 铃奈庵 醉蝶华 智灵奇传 秘封俱乐部的音乐CD'.split(' ')
+// asked for its hardest question, a model repeats the same famous trivia; a random work + primary-source angle prevents that
+const WORKS = ('东方灵异传 东方封魔录 东方梦时空 东方幻想乡 东方怪绮谈 '+ '东方红魔乡 东方红魔乡：新典 东方妖妖梦 东方永夜抄 东方花映塚 东方风神录 东方地灵殿 东方星莲船 东方神灵庙 东方辉针城 东方绀珠传 东方天空璋 东方鬼形兽 东方虹龙洞 东方兽王园 东方锦上京 '+ '东方文花帖（游戏） 东方文花帖DS 妖精大战争 弹幕天邪鬼 秘封噩梦日记 弹幕狂们的黑市 '+ '东方萃梦想 东方绯想天 东方非想天则 东方心绮楼 东方深秘录 东方凭依华 东方刚欲异闻 '+ '蓬莱人形 莲台野夜行 梦违科学世纪 卯酉东海道 大空魔术 未知之花·魅知之旅 鸟船遗迹 伊奘诺物质 燕石博物志 旧约酒馆 虹色的北斗七星 七夕坂梦幻能 灵长新益京 幺乐团的历史 黄昏作游戏OST '+ '东方香霖堂 东方儚月抄（漫画） 东方儚月抄（小说） 东方儚月抄（四格） 东方三月精E 东方三月精S 东方三月精O 东方三月精V 东方茨歌仙 东方铃奈庵 东方智灵奇传 东方醉蝶华 '+ '东方文花帖（书籍） 东方紫香花 东方文果真报 东方求闻史纪 东方求闻口授 魔理沙的魔法书（GoM） 秘封俱乐部异界摄影记录（GoU） 东方幻存神签 东方外来韦编 东方Project人妖名鉴').split(' ')
+const ANGLES = [
+  '冷门自机路线的对话、胜负台词或结局（ED）细节',
+  'Music Room 曲目评论、omake 设定文档或作者后记/访谈里的冷门说法',
+  '符卡评语（文花帖/DS/天邪鬼/魔法书/噩梦日记）或不同难度/机体的符卡差异',
+  '书籍或漫画某一话里绕开主线大事件的配角、物件、地点或因果链',
+  '把两部以上作品的暗线、时间线或不同角色视角差拼起来才能推出的事实',
+  '老玩家最常记错、常和二创混为一谈的冷门原作细节',
+  '官方立绘、封面或插画里的冷门画面细节（必须先抓原图用 Read 真看到再出，不问常见发色瞳色）',
+]
 // off for now: nobody sees that or what it looked up. With PUBLISH=1 the model gets the tool SHOW and decides itself
 const PUBLISH = process.env.PUBLISH === '1'
 const SHOW = 'mcp__page__show', MCP = JSON.stringify({ mcpServers: !PUBLISH ? {} : { page: { command: process.execPath, args: [fileURLToPath(new URL('./show.mjs', import.meta.url))] } } })
@@ -68,7 +77,7 @@ function ask(talk, key, text) {
   const env = { ...Object.fromEntries(pass),
     ANTHROPIC_AUTH_TOKEN: conf('token'), HOME: DATA + '/home', CLAUDE_CONFIG_DIR: DATA + '/claude', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', ENABLE_TOOL_SEARCH: 'false' }
   const child = spawn(CLAUDE, args, { cwd: DATA + '/empty', env, stdio: ['pipe', 'pipe', 'pipe'] })
-  const me = { key: key.id, text: '', looked: [], show: false, child }, asked = new Map(), saved = new Map()
+  const me = { key: key.id, text: '', looked: [], show: false, at: Date.now(), child }, asked = new Map(), saved = new Map()
   // looked: [{ search | open, state: 'busy' | 'ok' | 'failed', hits: [{ title, url }], pic: id in pics, hide }]
   // hide: only a count is shown, because what it looked up can give away its question; the model calls SHOW to publish
   // WebFetch saves a picture to a file and says where, Read then looks at it; saved: that file -> the step that fetched it
@@ -77,7 +86,7 @@ function ask(talk, key, text) {
   let buf = '', err = '', ok = false
   child.stdin.on('error', () => {})
   // Claude Code reads files named with @ and runs lines that start with /, even when every tool is off
-  child.stdin.end(`【${key.name}】${text}\n〔取材：${WORKS[randomInt(WORKS.length)]}〕`.replaceAll('@', '＠').replace(/^\s*\//, '／'))
+  child.stdin.end(`【${key.name}】${text}\n〔取材：${WORKS[randomInt(WORKS.length)]}｜角度：${ANGLES[randomInt(ANGLES.length)]}〕`.replaceAll('@', '＠').replace(/^\s*\//, '／'))
   child.stderr.on('data', d => { err = (err + d).slice(-600) })
   child.stdout.setEncoding('utf8').on('data', d => {
     const lines = (buf + d).split('\n'); buf = lines.pop()
@@ -133,7 +142,7 @@ const routes = {
     return { ...t, msgs: all('SELECT id, role, name, text, looked, at FROM msgs WHERE talk_id=? AND id>? ORDER BY id', id, Number(url.searchParams.get('after')) || 0).map(m => {
       const looked = JSON.parse(m.looked), open = looked.filter(s => !s.hide)
       return PUBLISH ? { ...m, looked: open, hidden: looked.length - open.length } : { ...m, looked: null }
-    }), live: l ? { text: l.text, hidden: PUBLISH ? l.looked.length : 0 } : null }
+    }), live: l ? { text: l.text, ms: Math.max(0, Date.now() - l.at), hidden: PUBLISH ? l.looked.length : 0 } : null }
   },
   'GET /api/me': req => { const k = holder(req); if (!k?.enabled) throw new Fail(401, '密钥不对，或者已经停用。'); return { name: k.name, left: left(k) } },
   // without a talk id this starts a new talk
@@ -187,7 +196,7 @@ const routes = {
 }
 
 const page = (f, type) => ({ body: named(new URL('./public/' + f, import.meta.url)), type })
-const files = { '/': page('index.html', 'text/html'), '/admin': page('admin.html', 'text/html'), '/style.css': page('style.css', 'text/css'), '/app.js': page('app.js', 'text/javascript'), '/admin.js': page('admin.js', 'text/javascript') }
+const files = { '/': page('index.html', 'text/html'), '/admin': page('admin.html', 'text/html'), '/style.css': page('style.css', 'text/css'), '/app.js': page('app.js', 'text/javascript'), '/admin.js': page('admin.js', 'text/javascript'), '/paper.svg': page('paper.svg', 'image/svg+xml') }
 
 async function body(req) {
   if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw new Fail(415, '格式不对。')

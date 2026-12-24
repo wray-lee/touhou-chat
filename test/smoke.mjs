@@ -58,6 +58,7 @@ assert.ok(seen.some(r => { const s = JSON.stringify(r.messages); return s.includ
 const r = seen.find(r => JSON.stringify(r.system).includes(`你是 ${BOT_NAME}，`))
 assert.ok(r, 'the name is in the system prompt')
 assert.deepEqual([r.model, r.output_config.effort], [MODEL, EFFORT])
+assert.equal((await fetch(URL + '/paper.svg')).status, 200)
 for (const p of ['/', '/app.js']) { const t = await (await fetch(URL + p)).text(); assert.ok(t.includes(BOT_NAME) && !t.includes('{BOT_NAME}'), p) }
 console.log('ok', r.model, r.output_config.effort, BOT_NAME)
 gateway.close(); process.exit(0)
