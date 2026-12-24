@@ -21,8 +21,8 @@
       <div class="row"><input id="key" type="password" autocomplete="off" required><button>确定</button></div>
     </form>
     <form id="say" hidden>
-      <label for="text">出题或接招</label>
-      <textarea id="text" aria-describedby="left" maxlength="2000" rows="3" required></textarea>
+      <label for="text">出题或接招<span id="max"></span></label>
+      <textarea id="text" aria-describedby="left" rows="3" required></textarea>
       <div class="row"><button>发送</button><span id="left"></span><button type="button" id="fresh" class="plain" hidden>开新对局</button><button type="button" id="leave" class="plain">收起密钥</button></div>
     </form>
     <p id="error" role="alert"></p>

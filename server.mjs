@@ -1,9 +1,10 @@
 // A key only gives the right to speak. A talk is one Claude Code session; everyone can read it and every key holder can go on with it.
 import http from 'node:http'
 import { spawn } from 'node:child_process'
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 
 const DATA = process.env.DATA_DIR || '/data'
 const ADMIN = process.env.ADMIN_KEY || ''
@@ -14,8 +15,12 @@ if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(EFFORT)) throw new Error
 if (!/^[\p{L}\p{N} ._-]{1,30}$/u.test(BOT_NAME)) throw new Error('BOT_NAME: 1 to 30 letters, digits, spaces, dots, _ or -') // it goes into HTML and JS
 const named = f => readFileSync(f, 'utf8').replaceAll('{BOT_NAME}', BOT_NAME)
 const WIKIS = ['thbwiki.cc', 'upload.thbwiki.cc', 'zh.moegirl.org.cn', 'storage.moegirl.org.cn', 'commons.wikimedia.org', 'upload.wikimedia.org', 'en.touhouwiki.net', 'dic.nicovideo.jp', 'dic.pixiv.net', 'ja.wikipedia.org']
-const PARALLEL = 2, RUN_MS = 5 * 60_000, MAX_TEXT = 2000
-
+// asked for its hardest question, a model asks the same one in nearly every talk; a random work with each message prevents that
+const WORKS = '旧作（《灵异传》到《怪绮谈》） 红魔乡 妖妖梦 萃梦想 永夜抄 花映塚 风神录 绯想天 地灵殿 星莲船 神灵庙 心绮楼 辉针城 深秘录 绀珠传 凭依华 天空璋 鬼形兽 刚欲异闻 虹龙洞 兽王园 锦上京 文花帖 求闻史纪 求闻口授 香霖堂 三月精 儚月抄 茨歌仙 铃奈庵 醉蝶华 智灵奇传 秘封俱乐部的音乐CD'.split(' ')
+// off for now: nobody sees that or what it looked up. With PUBLISH=1 the model gets the tool SHOW and decides itself
+const PUBLISH = process.env.PUBLISH === '1'
+const SHOW = 'mcp__page__show', MCP = JSON.stringify({ mcpServers: !PUBLISH ? {} : { page: { command: process.execPath, args: [fileURLToPath(new URL('./show.mjs', import.meta.url))] } } })
+const PARALLEL = 2, RUN_MS = 5 * 60_000
 for (const d of ['home', 'claude', 'empty']) mkdirSync(DATA + '/' + d, { recursive: true })
 writeFileSync(DATA + '/prompt.md', named(process.env.CONTEXT || '/app/context.md'))
 const db = new DatabaseSync(DATA + '/chat.db')
@@ -39,6 +44,7 @@ const sha = s => createHash('sha256').update(s).digest('hex')
 const same = (a, b) => timingSafeEqual(Buffer.from(sha(a)), Buffer.from(sha(b)))
 const newKey = () => 'th-' + randomBytes(24).toString('base64url')
 const today = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10) // Tokyo
+const maxText = () => Number(conf('max')) || 2000 // letters in one message, set on the admin page
 const isOn = () => conf('on') === '1' && conf('token') !== ''
 
 // Claude Code keeps its own copy of every conversation and fetched picture; drop those without a talk
@@ -55,22 +61,23 @@ const stopKey = key => { for (const [id, l] of live) if (l.key === key) stop(id)
 
 function ask(talk, key, text) {
   const args = ['-p', '--model', MODEL, '--effort', EFFORT, '--system-prompt-file', DATA + '/prompt.md',
-    '--tools', 'WebSearch,WebFetch,Read', '--allowedTools', ['WebSearch', ...WIKIS.map(d => `WebFetch(domain:${d})`), `Read(/${DATA}/claude/projects/**/tool-results/**)`].join(','), '--permission-mode', 'dontAsk',
-    '--strict-mcp-config', '--setting-sources', '', '--settings', '{"cleanupPeriodDays":36500}', '--disable-slash-commands', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
+    '--tools', 'WebSearch,WebFetch,Read', '--allowedTools', [SHOW, 'WebSearch', ...WIKIS.map(d => `WebFetch(domain:${d})`), `Read(/${DATA}/claude/projects/**/tool-results/**)`].join(','), '--permission-mode', 'dontAsk',
+    '--strict-mcp-config', '--mcp-config', MCP, '--setting-sources', '', '--settings', '{"cleanupPeriodDays":36500}', '--disable-slash-commands', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
     talk.started ? '--resume' : '--session-id', talk.session]
   const pass = Object.entries(process.env).filter(([k]) => /^(PATH|ANTHROPIC_BASE_URL|ANTHROPIC_DEFAULT_[A-Z]+_MODEL|CLAUDE_CODE_WEB_SEARCH_MODEL)$/.test(k))
   const env = { ...Object.fromEntries(pass),
-    ANTHROPIC_AUTH_TOKEN: conf('token'), HOME: DATA + '/home', CLAUDE_CONFIG_DIR: DATA + '/claude', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' }
+    ANTHROPIC_AUTH_TOKEN: conf('token'), HOME: DATA + '/home', CLAUDE_CONFIG_DIR: DATA + '/claude', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', ENABLE_TOOL_SEARCH: 'false' }
   const child = spawn(CLAUDE, args, { cwd: DATA + '/empty', env, stdio: ['pipe', 'pipe', 'pipe'] })
-  const me = { key: key.id, text: '', looked: [], child }, asked = new Map(), saved = new Map()
-  // looked: [{ search | open, state: 'busy' | 'ok' | 'failed', hits: [{ title, url }], pic: id in pics }], shown to everyone
+  const me = { key: key.id, text: '', looked: [], show: false, child }, asked = new Map(), saved = new Map()
+  // looked: [{ search | open, state: 'busy' | 'ok' | 'failed', hits: [{ title, url }], pic: id in pics, hide }]
+  // hide: only a count is shown, because what it looked up can give away its question; the model calls SHOW to publish
   // WebFetch saves a picture to a file and says where, Read then looks at it; saved: that file -> the step that fetched it
   live.set(talk.id, me)
   const timer = setTimeout(() => child.kill('SIGKILL'), RUN_MS)
   let buf = '', err = '', ok = false
   child.stdin.on('error', () => {})
   // Claude Code reads files named with @ and runs lines that start with /, even when every tool is off
-  child.stdin.end(`【${key.name}】${text}`.replaceAll('@', '＠').replace(/^\s*\//, '／'))
+  child.stdin.end(`【${key.name}】${text}\n〔取材：${WORKS[randomInt(WORKS.length)]}〕`.replaceAll('@', '＠').replace(/^\s*\//, '／'))
   child.stderr.on('data', d => { err = (err + d).slice(-600) })
   child.stdout.setEncoding('utf8').on('data', d => {
     const lines = (buf + d).split('\n'); buf = lines.pop()
@@ -82,8 +89,8 @@ function ask(talk, key, text) {
     if (m.type === 'system' && m.subtype === 'init') run('UPDATE talks SET started=1 WHERE id=?', talk.id)
     else if (e?.type === 'content_block_start' && e.content_block.type === 'text' && me.text) me.text += '\n\n'
     else if (e?.type === 'content_block_delta' && e.delta.type === 'text_delta') me.text += e.delta.text
-    else if (m.type === 'assistant') for (const b of m.message.content) { if (b.type === 'tool_use') { const got = b.name === 'Read' && saved.get(b.input.file_path); if (got) { asked.set(b.id, got); continue }
-      const s = { [b.name === 'WebSearch' ? 'search' : 'open']: String(b.input.query || b.input.url || b.input.file_path?.split('/').pop() || b.name).slice(0, 300), state: 'busy', hits: [] }; asked.set(b.id, s); me.looked.push(s) } }
+    else if (m.type === 'assistant') for (const b of m.message.content) { if (b.name === SHOW) { me.show = true; for (const s of me.looked) delete s.hide } else if (b.type === 'tool_use') { const got = b.name === 'Read' && saved.get(b.input.file_path); if (got) { asked.set(b.id, got); continue }
+      const s = { [b.name === 'WebSearch' ? 'search' : 'open']: String(b.input.query || b.input.url || b.input.file_path?.split('/').pop() || b.name).slice(0, 300), state: 'busy', hits: [], hide: true }; asked.set(b.id, s); me.looked.push(s) } }
     else if (m.type === 'user' && Array.isArray(m.message.content)) for (const b of m.message.content) { const s = b.type === 'tool_result' && asked.get(b.tool_use_id); if (!s) continue; s.state = b.is_error ? 'failed' : 'ok'
       for (const c of [b.content].flat()) {
         const text = typeof c === 'string' ? c : c?.text, file = s.open && text?.match(/saved to (\/\S+\/tool-results\/[^\s\]]+)/)?.[1]
@@ -101,6 +108,7 @@ function ask(talk, key, text) {
     clearTimeout(timer)
     if (live.get(talk.id) !== me) return // stopped by the admin
     live.delete(talk.id)
+    if (ok && me.text.trim() && me.show) run(`UPDATE msgs SET looked=replace(looked, ',"hide":true', '') WHERE talk_id=?`, talk.id)
     if (ok && me.text.trim()) return void run('INSERT INTO msgs(talk_id,role,text,looked,at) VALUES(?,?,?,?,?)', talk.id, 'claude', me.text.trim(), JSON.stringify(me.looked), Date.now())
     console.log('run failed: talk', talk.id, 'key', key.id, 'exit', code, err.trim())
     const blocked = err.includes('safeguards') // still counts, or one key could retry it for ever
@@ -118,11 +126,14 @@ const talks = () => all('SELECT t.id, t.title, count(m.id) n, max(m.at) at FROM 
 class Fail extends Error { constructor(status, text) { super(text); this.status = status } }
 
 const routes = {
-  'GET /api/talks': () => ({ on: isOn(), talks: talks() }),
+  'GET /api/talks': () => ({ on: isOn(), max: maxText(), talks: talks() }),
   'GET /api/talk': (req, url) => {
     const id = Number(url.searchParams.get('id')), t = get('SELECT id, title FROM talks WHERE id=?', id), l = live.get(id)
     if (!t) throw new Fail(404, '这一局已经撤下了。')
-    return { ...t, msgs: all('SELECT id, role, name, text, looked, at FROM msgs WHERE talk_id=? AND id>? ORDER BY id', id, Number(url.searchParams.get('after')) || 0).map(m => ({ ...m, looked: JSON.parse(m.looked) })), live: l ? { text: l.text, looked: l.looked } : null }
+    return { ...t, msgs: all('SELECT id, role, name, text, looked, at FROM msgs WHERE talk_id=? AND id>? ORDER BY id', id, Number(url.searchParams.get('after')) || 0).map(m => {
+      const looked = JSON.parse(m.looked), open = looked.filter(s => !s.hide)
+      return PUBLISH ? { ...m, looked: open, hidden: looked.length - open.length } : { ...m, looked: null }
+    }), live: l ? { text: l.text, hidden: PUBLISH ? l.looked.length : 0 } : null }
   },
   'GET /api/me': req => { const k = holder(req); if (!k?.enabled) throw new Fail(401, '密钥不对，或者已经停用。'); return { name: k.name, left: left(k) } },
   // without a talk id this starts a new talk
@@ -130,7 +141,7 @@ const routes = {
     const k = holder(req), text = typeof b.text === 'string' ? b.text.trim() : ''
     if (!k?.enabled) throw new Fail(401, '密钥不对，或者已经停用。')
     if (!isOn()) throw new Fail(503, '现在没开放，只能看。')
-    if (!text || text.length > MAX_TEXT) throw new Fail(400, `一次写 1 到 ${MAX_TEXT} 个字。`)
+    if (!text || text.length > maxText()) throw new Fail(400, `一次写 1 到 ${maxText()} 个字，这次写了 ${text.length} 个。`)
     let t = b.talk ? get('SELECT * FROM talks WHERE id=?', Number(b.talk)) : null
     if (b.talk && !t) throw new Fail(404, '这一局已经撤下了。')
     if (t && live.has(t.id)) throw new Fail(409, '这一局的上一句还没答完。')
@@ -143,9 +154,10 @@ const routes = {
     ask(t, k, text)
     return { talk: t.id, left: left(k) - 1 }
   },
-  'GET /api/admin': () => ({ on: conf('on') === '1', token: conf('token') !== '', keys: all('SELECT * FROM keys ORDER BY id').map(k => ({ id: k.id, name: k.name, enabled: !!k.enabled, daily: k.daily, left: left(k) })), talks: talks() }),
+  'GET /api/admin': () => ({ on: conf('on') === '1', token: conf('token') !== '', max: maxText(), keys: all('SELECT * FROM keys ORDER BY id').map(k => ({ id: k.id, name: k.name, enabled: !!k.enabled, daily: k.daily, left: left(k) })), talks: talks() }),
   'POST /api/admin/service': (req, url, b) => { setConf('on', b.on === true ? '1' : '0'); if (b.on !== true) for (const id of [...live.keys()]) stop(id); return {} },
   'POST /api/admin/token': (req, url, b) => { if (typeof b.token !== 'string' || !/^[\x21-\x7e]{8,400}$/.test(b.token)) throw new Fail(400, '网关密钥格式不对。'); setConf('token', b.token); return {} },
+  'POST /api/admin/max': (req, url, b) => { if (!Number.isInteger(b.max) || b.max < 1 || b.max > 4000) throw new Fail(400, '字数写 1 到 4000。'); setConf('max', String(b.max)); return {} },
   'POST /api/admin/new': (req, url, b) => {
     const name = typeof b.name === 'string' ? b.name.trim() : ''
     if (!name || name.length > 20) throw new Fail(400, '名字写 1 到 20 个字。')
@@ -196,7 +208,7 @@ http.createServer(async (req, res) => {
       if (!same(given.slice(given.indexOf(':') + 1), ADMIN)) /* any user name */ { res.setHeader('WWW-Authenticate', 'Basic realm="admin", charset="UTF-8"'); throw new Fail(401, '要先登录。') }
     }
     if (req.method === 'GET' && url.pathname === '/pic') {
-      const p = get('SELECT type, data FROM pics WHERE id=?', Number(url.searchParams.get('id')))
+      const p = PUBLISH && get("SELECT type, data FROM pics p WHERE id=? AND EXISTS (SELECT 1 FROM msgs m, json_each(m.looked) s WHERE m.talk_id=p.talk_id AND s.value->>'pic'=p.id AND s.value->>'hide' IS NULL)", Number(url.searchParams.get('id')))
       if (!p) throw new Fail(404, '这张图已经撤下了。')
       return res.writeHead(200, { 'Content-Type': p.type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" }).end(p.data)
     }

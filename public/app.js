@@ -16,14 +16,14 @@ function link(url, text) {
   return a
 }
 
-function steps(looked, done) {
+function steps(looked) {
   const ol = el('ol', '', 'looked')
   for (const s of looked) {
-    const li = el('li'), end = s.state === 'busy' ? (done ? '，没等到结果' : '，进行中') : s.state === 'failed' ? '，没成功' : ''
+    const li = el('li'), end = s.state === 'busy' ? '，没等到结果' : s.state === 'failed' ? '，没成功' : ''
     if (s.search) li.append('搜索「' + s.search + '」' + (end || '，找到 ' + s.hits.length + ' 个网页'))
     else { let t = s.open; try { t = decodeURI(t) } catch {}; li.append('打开 ', link(s.open, t), end) }
     if (s.pic) { const i = el('img'); i.src = '/pic?id=' + s.pic; i.alt = '{BOT_NAME} 看的那张图'; const a = el('a'); a.href = i.src; a.target = '_blank'; a.append(i); li.append(a) }
-    if (done && s.hits.length) {
+    if (s.hits.length) {
       const d = el('details'), ul = el('ul')
       d.append(el('summary', '看搜到的网页'), ul)
       for (const h of s.hits) { const i = el('li'); let host = ''; try { host = new URL(h.url).hostname } catch {}; i.append(link(h.url, h.title), ' ' + host); ul.append(i) }
@@ -34,13 +34,14 @@ function steps(looked, done) {
   return ol
 }
 
-function turn(who, text, looked, at) {
+function turn(who, text, looked, at, hidden) {
   const t = el('div', '', 'turn'), side = el('div'), main = el('div')
   side.append(el('b', who))
   if (at) { const w = el('time', new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })); w.dateTime = new Date(at).toISOString(); side.append(el('br'), w) }
   main.append(el('p', text))
-  if (looked?.length) main.append(steps(looked, !!at))
-  else if (looked && at) main.append(el('p', '没有联网，凭记忆答的。', 'looked'))
+  if (looked?.length) main.append(steps(looked))
+  if (hidden) main.append(el('p', at ? '联网查了 ' + hidden + ' 次，{BOT_NAME} 还没公开查了什么。' : '正在联网查，已经查了 ' + hidden + ' 次。', at ? 'looked wait' : 'looked'))
+  else if (looked && !looked.length && at) main.append(el('p', '没有联网，凭记忆答的。', 'looked'))
   t.append(side, main)
   return t
 }
@@ -51,6 +52,7 @@ function show(id) { if (id && id === open) return; open = id; fresh = !id; clear
 async function talks() {
   const d = await api('/api/talks')
   on = d.on
+  $('text').maxLength = d.max; $('max').textContent = '，最多 ' + d.max + ' 字'
   $('state').textContent = on ? '开放中。有密钥的人能说话，所有人都能看。' : '现在没开放，只能看以前的对局。'
   $('talks').replaceChildren(...d.talks.map(t => {
     const li = el('li'), b = el('button', t.title)
@@ -68,12 +70,13 @@ async function talk() {
   if (!open) { $('who').textContent = me ? '新对局' : '还没有对局'; $('log').replaceChildren(el('p', me ? '写下第一句，就开一局新的。' : '填好密钥就能开第一局。')); return }
   const id = open, box = $('log'), d = await api(`/api/talk?id=${id}&after=${last}`)
   if (id !== open) return
+  if (box.querySelector('.wait') && d.msgs.some(m => m.role === 'claude')) { clear(); return talk() } // a new answer can publish what earlier ones hid
   busy = !!d.live
   $('who').textContent = d.title
   const wide = getComputedStyle(box).overflowY === 'auto', low = box.scrollHeight - box.scrollTop - box.clientHeight < 80
   box.querySelector('.now')?.remove()
-  for (const m of d.msgs) { if (m.id <= last) continue; /* two refreshes can overlap */ box.append(turn(m.role === 'user' ? m.name : m.role === 'claude' ? '{BOT_NAME}' : '提示', m.text, m.role === 'claude' ? m.looked : null, m.at)); last = m.id }
-  if (d.live) { const t = turn('{BOT_NAME}', d.live.text || '在想', d.live.looked); t.classList.add('now'); t.setAttribute('aria-hidden', 'true'); box.append(t) }
+  for (const m of d.msgs) { if (m.id <= last) continue; /* two refreshes can overlap */ box.append(turn(m.role === 'user' ? m.name : m.role === 'claude' ? '{BOT_NAME}' : '提示', m.text, m.role === 'claude' ? m.looked : null, m.at, m.hidden)); last = m.id }
+  if (d.live) { const t = turn('{BOT_NAME}', d.live.text || '在想', [], 0, d.live.hidden); t.classList.add('now'); t.setAttribute('aria-hidden', 'true'); box.append(t) }
   box.querySelector(':scope > p')?.remove()
   if (wide && low) box.scrollTop = box.scrollHeight
 }

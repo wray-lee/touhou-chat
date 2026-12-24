@@ -14,6 +14,7 @@ let on = false
 async function draw() {
   const d = await api('')
   on = d.on
+  $('max').value = d.max
   $('service').textContent = !d.token ? '还没填模型网关密钥，填好才能开放。' : on ? '开放中。' : '已关闭：没有人能说话，旧对局照样能看。'
   $('toggle').textContent = on ? '关闭服务' : '开放服务'
   $('toggle').className = on ? 'danger' : ''
@@ -41,5 +42,6 @@ async function draw() {
 
 $('toggle').onclick = act(() => api('/service', { on: !on }))
 $('token').onsubmit = act(async () => { await api('/token', { token: $('tok').value.trim() }); $('tok').value = '' })
+$('limit').onsubmit = act(() => api('/max', { max: Number($('max').value) }))
 $('new').onsubmit = act(async () => { const name = $('name').value.trim(); const r = await api('/new', { name, daily: Number($('daily').value) }); $('name').value = ''; fresh(name, r.key) })
 act(async () => {})()

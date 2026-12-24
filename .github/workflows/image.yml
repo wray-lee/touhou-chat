@@ -17,11 +17,14 @@ jobs:
       - name: One conversation against a fake gateway
         env: { ADMIN_KEY: only-for-this-test-0123456789, MODEL: some-model, EFFORT: low, BOT_NAME: 测试君 }
         run: |
-          docker run -d --name trial --network host --read-only --tmpfs /tmp -v /data -e ADMIN_KEY -e MODEL -e EFFORT -e BOT_NAME -e ANTHROPIC_BASE_URL=http://127.0.0.1:18099 "$IMAGE:latest"
-          curl -sf --retry 20 --retry-all-errors --retry-delay 1 -o /dev/null localhost:8080/ || { docker logs trial; exit 1; }
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/admin)" = 401
-          docker exec trial sh -c 'mkdir -p /data/claude/projects/x/tool-results && echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== | base64 -d > /data/claude/projects/x/tool-results/a.png'
-          node test/smoke.mjs http://127.0.0.1:8080 || { docker logs trial; exit 1; }
+          for PUBLISH in '' 1; do export PUBLISH
+            docker run -d --name trial --network host --read-only --tmpfs /tmp -v /data -e ADMIN_KEY -e MODEL -e EFFORT -e BOT_NAME -e PUBLISH -e ANTHROPIC_BASE_URL=http://127.0.0.1:18099 "$IMAGE:latest"
+            curl -sf --retry 20 --retry-all-errors --retry-delay 1 -o /dev/null localhost:8080/ || { docker logs trial; exit 1; }
+            test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/admin)" = 401
+            docker exec trial sh -c 'mkdir -p /data/claude/projects/x/tool-results && echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== | base64 -d > /data/claude/projects/x/tool-results/a.png'
+            node test/smoke.mjs http://127.0.0.1:8080 || { docker logs trial; exit 1; }
+            docker rm -fv trial
+          done
           ! docker run --rm -e ADMIN_KEY -e EFFORT=hihg "$IMAGE:latest"
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - run: docker push --all-tags "$IMAGE"
