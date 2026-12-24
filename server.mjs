@@ -85,7 +85,8 @@ function ask(key, text) {
 }
 
 const holder = req => { const k = req.headers['x-key']; return typeof k === 'string' && k ? get('SELECT * FROM keys WHERE hash=?', sha(k)) : undefined }
-const left = k => k.daily - (k.day === today() ? k.used : 0)
+const left = k => Math.max(0, k.daily - (k.day === today() ? k.used : 0))
+const checkDaily = n => { if (!Number.isInteger(n) || n < 1 || n > 500) throw new Fail(400, '每天次数写 1 到 500。') }
 class Fail extends Error { constructor(status, text) { super(text); this.status = status } }
 
 const routes = {
@@ -115,7 +116,7 @@ const routes = {
   'POST /api/admin/new': (req, url, b) => {
     const name = typeof b.name === 'string' ? b.name.trim() : ''
     if (!name || name.length > 20) throw new Fail(400, '名字写 1 到 20 个字。')
-    if (!Number.isInteger(b.daily) || b.daily < 1 || b.daily > 500) throw new Fail(400, '每天次数写 1 到 500。')
+    checkDaily(b.daily)
     const key = newKey()
     run('INSERT INTO keys(name,hash,daily,session) VALUES(?,?,?,?)', name, sha(key), b.daily, randomUUID())
     return { key }
@@ -125,6 +126,7 @@ const routes = {
     if (!k) throw new Fail(404, '没有这个密钥。')
     if (b.do === 'enable') run('UPDATE keys SET enabled=1 WHERE id=?', k.id)
     else if (b.do === 'disable') { stop(k.id); run('UPDATE keys SET enabled=0 WHERE id=?', k.id) }
+    else if (b.do === 'daily') { checkDaily(b.daily); run('UPDATE keys SET daily=? WHERE id=?', b.daily, k.id) }
     else if (b.do === 'rotate') { const key = newKey(); run('UPDATE keys SET hash=? WHERE id=?', sha(key), k.id); return { key } }
     else if (b.do === 'reset') { stop(k.id); run('DELETE FROM msgs WHERE key_id=?', k.id); run('UPDATE keys SET session=?, started=0 WHERE id=?', randomUUID(), k.id) }
     else if (b.do === 'delete') { stop(k.id); run('DELETE FROM keys WHERE id=?', k.id) }

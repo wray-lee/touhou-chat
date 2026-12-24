@@ -20,8 +20,11 @@ async function draw() {
   $('toggle').disabled = !on && !d.token
   $('keys').replaceChildren(...d.keys.map(k => {
     const li = el('li'), btn = (text, what, cls, ask) => { const b = el('button', text, cls); b.setAttribute('aria-label', text + '：' + k.name); b.onclick = act(async () => { if (ask && !confirm(ask)) return; const r = await api('/key', { id: k.id, do: what }); if (r.key) fresh(k.name, r.key) }); return b }
+    const daily = el('button', '改次数', 'plain'); daily.setAttribute('aria-label', '改次数：' + k.name)
+    daily.onclick = act(async () => { const n = prompt(k.name + ' 每天能发几次，1 到 500：', k.daily); if (n !== null) await api('/key', { id: k.id, do: 'daily', daily: Number(n) }) })
     li.append(el('span', `${k.name}：${k.enabled ? '可用' : '已停用'}，今天剩 ${k.left}/${k.daily} 次，${k.n} 条${k.busy ? '，正在答' : ''}`),
       k.enabled ? btn('停用', 'disable', 'plain') : btn('启用', 'enable', 'plain'),
+      daily,
       btn('换密钥', 'rotate', 'plain', `${k.name} 手里的旧密钥会马上失效。继续？`),
       btn('清空重开', 'reset', 'danger', `删掉 ${k.name} 的全部对话，换一个新会话。不能恢复。继续？`),
       btn('删除', 'delete', 'danger', `删掉 ${k.name} 的密钥和全部对话。不能恢复。继续？`))

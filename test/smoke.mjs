@@ -25,6 +25,11 @@ await call('/api/say', { text: '在吗' }, { 'x-key': key })
 let last
 for (let i = 0; i < 60 && last?.role !== 'claude'; i++) { await new Promise(r => setTimeout(r, 500)); last = (await call('/api/talk?id=1&after=0')).msgs.at(-1) }
 assert.equal(last.text, '收到')
+const setDaily = daily => fetch(URL + '/api/admin/key', { method: 'POST', headers: { 'content-type': 'application/json', ...admin }, body: JSON.stringify({ id: 1, do: 'daily', daily }) })
+const leftNow = async () => (await (await fetch(URL + '/api/me', { headers: { 'x-key': key } })).json()).left
+assert.equal(await leftNow(), 0)
+for (const bad of [0, 501, 1.5, null]) assert.equal((await setDaily(bad)).status, 400)
+assert.equal((await setDaily(3)).status, 200); assert.equal(await leftNow(), 2, 'a higher limit counts today already')
 const r = seen.find(r => JSON.stringify(r.system).includes(`你是 ${BOT_NAME}，`))
 assert.ok(r, 'the name is in the system prompt')
 assert.deepEqual([r.model, r.output_config.effort], [MODEL, EFFORT])
