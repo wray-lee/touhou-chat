@@ -45,6 +45,8 @@ docker compose pull && docker compose up -d
 
 已有的对局会接着原来的上下文，由新模型继续答。
 
+有的网关线路会丢掉 system prompt，模型就不知道角色设定。换完开一局新的，问一句“会里的人为什么来找你”，答不上来就是丢了，换一条线路或模型。
+
 ## 换成自己的角色
 
 整份 system prompt 就是 `context/context.md`，里面的 `{BOT_NAME}` 会换成上面的名字。不想重新构建的话，在 `compose.yml` 的 `volumes` 里加一项 `./context.md:/app/context.md:ro`。
