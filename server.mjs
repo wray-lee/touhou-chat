@@ -1,0 +1,161 @@
+// One key is one person and one Claude Code session. Everyone can read, only key holders can write.
+import http from 'node:http'
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+
+const DATA = process.env.DATA_DIR || '/data'
+const ADMIN = process.env.ADMIN_KEY || ''
+if (ADMIN.length < 24) throw new Error('ADMIN_KEY must be at least 24 characters')
+const CLAUDE = process.env.CLAUDE_BIN || 'claude'
+const WIKIS = ['thbwiki.cc', 'en.touhouwiki.net', 'dic.nicovideo.jp', 'dic.pixiv.net', 'ja.wikipedia.org']
+const PARALLEL = 2, RUN_MS = 5 * 60_000, MAX_TEXT = 2000
+
+for (const d of ['home', 'claude', 'empty']) mkdirSync(DATA + '/' + d, { recursive: true })
+const db = new DatabaseSync(DATA + '/chat.db')
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS keys(id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1, daily INTEGER NOT NULL, day TEXT NOT NULL DEFAULT '', used INTEGER NOT NULL DEFAULT 0, session TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, key_id INTEGER NOT NULL REFERENCES keys(id) ON DELETE CASCADE, role TEXT NOT NULL, text TEXT NOT NULL, looked TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS conf(k TEXT PRIMARY KEY, v TEXT NOT NULL);`)
+const all = (q, ...a) => db.prepare(q).all(...a), get = (q, ...a) => db.prepare(q).get(...a), run = (q, ...a) => db.prepare(q).run(...a)
+const conf = k => get('SELECT v FROM conf WHERE k=?', k)?.v ?? ''
+const setConf = (k, v) => run('INSERT INTO conf VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, v)
+const sha = s => createHash('sha256').update(s).digest('hex')
+const same = (a, b) => timingSafeEqual(Buffer.from(sha(a)), Buffer.from(sha(b)))
+const newKey = () => 'th-' + randomBytes(24).toString('base64url')
+const today = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10) // Tokyo
+const isOn = () => conf('on') === '1' && conf('token') !== ''
+
+const live = new Map() // key id -> { text, looked, child }
+const stop = id => { live.get(id)?.child.kill('SIGKILL'); live.delete(id) }
+
+function ask(key, text) {
+  const args = ['-p', '--model', 'opus', '--effort', 'high', '--system-prompt-file', process.env.CONTEXT || '/app/context.md',
+    '--tools', 'WebSearch,WebFetch', '--allowedTools', ['WebSearch', ...WIKIS.map(d => `WebFetch(domain:${d})`)].join(','), '--permission-mode', 'dontAsk',
+    '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
+    key.started ? '--resume' : '--session-id', key.session]
+  const { PATH, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL, CLAUDE_CODE_WEB_SEARCH_MODEL } = process.env
+  const env = { PATH, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL, CLAUDE_CODE_WEB_SEARCH_MODEL,
+    ANTHROPIC_AUTH_TOKEN: conf('token'), HOME: DATA + '/home', CLAUDE_CONFIG_DIR: DATA + '/claude', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' }
+  const child = spawn(CLAUDE, args, { cwd: DATA + '/empty', env, stdio: ['pipe', 'pipe', 'pipe'] })
+  const me = { text: '', looked: [], child }, asked = new Map()
+  // looked: [{ search | open, state: 'busy' | 'ok' | 'failed', hits: [{ title, url }] }], shown to everyone
+  live.set(key.id, me)
+  const timer = setTimeout(() => child.kill('SIGKILL'), RUN_MS)
+  let buf = '', err = '', ok = false
+  child.stdin.on('error', () => {})
+  // Claude Code reads files named with @ and runs lines that start with /, even when every tool is off
+  child.stdin.end(text.replaceAll('@', '＠').replace(/^\s*\//, '／'))
+  child.stderr.on('data', d => { err = (err + d).slice(-600) })
+  child.stdout.setEncoding('utf8').on('data', d => {
+    const lines = (buf + d).split('\n'); buf = lines.pop()
+    for (const l of lines) { let m; try { m = JSON.parse(l) } catch { continue } read(m) }
+  })
+  function read(m) {
+    const e = m.event
+    if (m.type === 'system' && m.subtype === 'init') run('UPDATE keys SET started=1 WHERE id=? AND session=?', key.id, key.session)
+    else if (e?.type === 'content_block_start' && e.content_block.type === 'text' && me.text) me.text += '\n\n'
+    else if (e?.type === 'content_block_delta' && e.delta.type === 'text_delta') me.text += e.delta.text
+    else if (m.type === 'assistant') for (const b of m.message.content) { if (b.type === 'tool_use') { const s = { [b.name === 'WebSearch' ? 'search' : 'open']: String(b.input.query || b.input.url || b.name).slice(0, 300), state: 'busy', hits: [] }; asked.set(b.id, s); me.looked.push(s) } }
+    else if (m.type === 'user' && Array.isArray(m.message.content)) for (const b of m.message.content) { const s = b.type === 'tool_result' && asked.get(b.tool_use_id); if (!s) continue; s.state = b.is_error ? 'failed' : 'ok'
+      if (s.search && Array.isArray(m.tool_use_result?.results)) s.hits = m.tool_use_result.results.flatMap(r => Array.isArray(r?.content) ? r.content : []).filter(h => /^https?:\/\//.test(h?.url)).slice(0, 10).map(h => ({ title: String(h.title || h.url).slice(0, 150), url: h.url.slice(0, 600) })) }
+    else if (m.type === 'result') { ok = !m.is_error && m.subtype === 'success'; if (!ok) err += ' ' + String(m.result ?? m.subtype).slice(0, 300) }
+  }
+  let ended = false
+  const end = code => {
+    if (ended) return
+    ended = true
+    clearTimeout(timer)
+    if (live.get(key.id) !== me) return // stopped by the admin
+    live.delete(key.id)
+    if (ok && me.text.trim()) return void run('INSERT INTO msgs(key_id,role,text,looked,at) VALUES(?,?,?,?,?)', key.id, 'claude', me.text.trim(), JSON.stringify(me.looked), Date.now())
+    console.log('run failed: key', key.id, 'exit', code, err.trim())
+    const blocked = err.includes('safeguards') // still counts, or one key could retry it for ever
+    run('INSERT INTO msgs(key_id,role,text,at) VALUES(?,?,?,?)', key.id, 'note', blocked ? '这一句被模型的安全过滤挡下了，换个说法。一直被挡就找站长清空重开。' : '这一句没答成，不算次数。再发一次试试。', Date.now())
+    if (!blocked) run('UPDATE keys SET used=max(used-1,0) WHERE id=?', key.id)
+    if (!get("SELECT 1 FROM msgs WHERE key_id=? AND role='claude'", key.id)) run('UPDATE keys SET session=?, started=0 WHERE id=?', randomUUID(), key.id)
+  }
+  child.on('error', e => { err += e.message; end(-1) }).on('close', end)
+}
+
+const holder = req => { const k = req.headers['x-key']; return typeof k === 'string' && k ? get('SELECT * FROM keys WHERE hash=?', sha(k)) : undefined }
+const left = k => k.daily - (k.day === today() ? k.used : 0)
+class Fail extends Error { constructor(status, text) { super(text); this.status = status } }
+
+const routes = {
+  'GET /api/talks': () => ({ on: isOn(), talks: all('SELECT k.id, k.name, count(m.id) n, max(m.at) at FROM keys k JOIN msgs m ON m.key_id=k.id GROUP BY k.id ORDER BY at DESC').map(t => ({ ...t, busy: live.has(t.id) })) }),
+  'GET /api/talk': (req, url) => {
+    const id = Number(url.searchParams.get('id')), k = get('SELECT id, name FROM keys WHERE id=?', id), l = live.get(id)
+    if (!k) throw new Fail(404, '这一局已经撤下了。')
+    return { ...k, on: isOn(), msgs: all('SELECT id, role, text, looked, at FROM msgs WHERE key_id=? AND id>? ORDER BY id', id, Number(url.searchParams.get('after')) || 0).map(m => ({ ...m, looked: JSON.parse(m.looked) })), live: l ? { text: l.text, looked: l.looked } : null, first: get('SELECT min(id) i FROM msgs WHERE key_id=?', id).i }
+  },
+  'GET /api/me': req => { const k = holder(req); if (!k?.enabled) throw new Fail(401, '密钥不对，或者已经停用。'); return { id: k.id, name: k.name, left: left(k) } },
+  'POST /api/say': (req, url, b) => {
+    const k = holder(req), text = typeof b.text === 'string' ? b.text.trim() : ''
+    if (!k?.enabled) throw new Fail(401, '密钥不对，或者已经停用。')
+    if (!isOn()) throw new Fail(503, '现在没开放，只能看。')
+    if (!text || text.length > MAX_TEXT) throw new Fail(400, `一次写 1 到 ${MAX_TEXT} 个字。`)
+    if (live.has(k.id)) throw new Fail(409, '上一句还没答完。')
+    if (live.size >= PARALLEL) throw new Fail(429, '正在和别人比，过一会儿再发。')
+    if (left(k) <= 0) throw new Fail(429, '今天的次数用完了，明天再来。')
+    run('UPDATE keys SET used=CASE WHEN day=? THEN used+1 ELSE 1 END, day=? WHERE id=?', today(), today(), k.id)
+    run('INSERT INTO msgs(key_id,role,text,at) VALUES(?,?,?,?)', k.id, 'user', text, Date.now())
+    ask(k, text)
+    return { left: left(k) - 1 }
+  },
+  'GET /api/admin': () => ({ on: conf('on') === '1', token: conf('token') !== '', keys: all('SELECT k.id, k.name, k.enabled, k.daily, k.day, k.used, (SELECT count(*) FROM msgs m WHERE m.key_id=k.id) n FROM keys k ORDER BY k.id').map(k => ({ id: k.id, name: k.name, enabled: !!k.enabled, daily: k.daily, left: left(k), n: k.n, busy: live.has(k.id) })) }),
+  'POST /api/admin/service': (req, url, b) => { setConf('on', b.on === true ? '1' : '0'); if (b.on !== true) for (const id of [...live.keys()]) stop(id); return {} },
+  'POST /api/admin/token': (req, url, b) => { if (typeof b.token !== 'string' || !/^[\x21-\x7e]{8,400}$/.test(b.token)) throw new Fail(400, '网关密钥格式不对。'); setConf('token', b.token); return {} },
+  'POST /api/admin/new': (req, url, b) => {
+    const name = typeof b.name === 'string' ? b.name.trim() : ''
+    if (!name || name.length > 20) throw new Fail(400, '名字写 1 到 20 个字。')
+    if (!Number.isInteger(b.daily) || b.daily < 1 || b.daily > 500) throw new Fail(400, '每天次数写 1 到 500。')
+    const key = newKey()
+    run('INSERT INTO keys(name,hash,daily,session) VALUES(?,?,?,?)', name, sha(key), b.daily, randomUUID())
+    return { key }
+  },
+  'POST /api/admin/key': (req, url, b) => {
+    const k = get('SELECT id FROM keys WHERE id=?', Number(b.id))
+    if (!k) throw new Fail(404, '没有这个密钥。')
+    if (b.do === 'enable') run('UPDATE keys SET enabled=1 WHERE id=?', k.id)
+    else if (b.do === 'disable') { stop(k.id); run('UPDATE keys SET enabled=0 WHERE id=?', k.id) }
+    else if (b.do === 'rotate') { const key = newKey(); run('UPDATE keys SET hash=? WHERE id=?', sha(key), k.id); return { key } }
+    else if (b.do === 'reset') { stop(k.id); run('DELETE FROM msgs WHERE key_id=?', k.id); run('UPDATE keys SET session=?, started=0 WHERE id=?', randomUUID(), k.id) }
+    else if (b.do === 'delete') { stop(k.id); run('DELETE FROM keys WHERE id=?', k.id) }
+    else throw new Fail(400, '不认识的操作。')
+    return {}
+  },
+}
+
+const page = (f, type) => ({ body: readFileSync(new URL('./public/' + f, import.meta.url)), type })
+const files = { '/': page('index.html', 'text/html'), '/admin': page('admin.html', 'text/html'), '/style.css': page('style.css', 'text/css'), '/app.js': page('app.js', 'text/javascript'), '/admin.js': page('admin.js', 'text/javascript') }
+
+async function body(req) {
+  if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw new Fail(415, '格式不对。')
+  const parts = []; let n = 0
+  for await (const c of req) { if ((n += c.length) > 16_384) throw new Fail(413, '内容太长了。'); parts.push(c) }
+  try { const b = JSON.parse(Buffer.concat(parts).toString('utf8')); if (b && typeof b === 'object') return b } catch {}
+  throw new Fail(400, '格式不对。')
+}
+
+http.createServer(async (req, res) => {
+  const send = (status, type, data) => res.writeHead(status, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" }).end(data)
+  try {
+    const url = new URL(req.url, 'http://x'), f = files[url.pathname]
+    // the browser asks for the admin key itself; every POST needs a JSON body, so another site cannot ride on that login
+    if (/^\/(api\/)?admin/.test(url.pathname)) {
+      const given = Buffer.from(String(req.headers.authorization || '').replace(/^Basic /i, ''), 'base64').toString('utf8')
+      if (!same(given, 'admin:' + ADMIN)) { res.setHeader('WWW-Authenticate', 'Basic realm="admin", charset="UTF-8"'); throw new Fail(401, '要先登录。') }
+    }
+    if (req.method === 'GET' && f) return send(200, f.type, f.body)
+    const h = routes[req.method + ' ' + url.pathname]
+    if (!h) throw new Fail(404, '没有这一页。')
+    send(200, 'application/json', JSON.stringify(h(req, url, req.method === 'POST' ? await body(req) : null)))
+  } catch (e) {
+    if (!(e instanceof Fail)) console.log('error', e.message)
+    if (!res.headersSent) send(e.status || 500, 'application/json', JSON.stringify({ error: e instanceof Fail ? e.message : '服务器出错了。' }))
+  }
+}).listen(Number(process.env.PORT || 8080))
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { for (const id of [...live.keys()]) stop(id); process.exit(0) })

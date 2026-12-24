@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>和 Claude 比东方</title>
+<link rel="stylesheet" href="/style.css">
+<header>
+  <h1>和 Claude 比东方</h1>
+  <p id="state" role="status">正在连接</p>
+</header>
+<main>
+  <nav aria-label="对局">
+    <h2>对局</h2>
+    <ul id="talks"></ul>
+  </nav>
+  <section aria-labelledby="who">
+    <h2 id="who">还没选对局</h2>
+    <div id="log" role="log" tabindex="0" aria-labelledby="who"></div>
+    <form id="enter">
+      <label for="key">有密钥就能上场，没有也能看</label>
+      <div class="row"><input id="key" type="password" autocomplete="off" required><button>上场</button></div>
+    </form>
+    <form id="say" hidden>
+      <label for="text">出题或接招</label>
+      <textarea id="text" maxlength="2000" rows="3" required></textarea>
+      <div class="row"><button>发送</button><span id="left"></span><button type="button" id="mine" class="plain" hidden>回到我的对局</button><button type="button" id="leave" class="plain">退场</button></div>
+    </form>
+    <p id="error" role="alert"></p>
+  </section>
+</main>
+<script src="/app.js" type="module"></script>
+</html>

@@ -1,0 +1,6 @@
+.env
+.git
+.github
+test
+*.md
+!context/context.md
