@@ -16,9 +16,9 @@ jobs:
       - run: docker build -t "$IMAGE:latest" -t "$IMAGE:$GITHUB_SHA" .
       - name: The page opens and the admin page asks for a login
         run: |
-          docker run -d --name t --read-only --tmpfs /tmp -v /data -p 8080:8080 -e ADMIN_KEY=only-for-this-test-0123456789 "$IMAGE:latest"
-          curl -sf --retry 20 --retry-all-errors --retry-delay 1 -o /dev/null localhost:8080/ || { docker logs t; exit 1; }
+          docker run -d --name trial --read-only --tmpfs /tmp -v /data -p 8080:8080 -e ADMIN_KEY=only-for-this-test-0123456789 "$IMAGE:latest"
+          curl -sf --retry 20 --retry-all-errors --retry-delay 1 -o /dev/null localhost:8080/ || { docker logs trial; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/admin)" = 401
-          docker exec t claude --version
+          docker exec trial claude --version
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - run: docker push --all-tags "$IMAGE"
