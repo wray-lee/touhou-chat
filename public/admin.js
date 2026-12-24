@@ -22,15 +22,21 @@ async function draw() {
     const li = el('li'), btn = (text, what, cls, ask) => { const b = el('button', text, cls); b.setAttribute('aria-label', text + '：' + k.name); b.onclick = act(async () => { if (ask && !confirm(ask)) return; const r = await api('/key', { id: k.id, do: what }); if (r.key) fresh(k.name, r.key) }); return b }
     const daily = el('button', '改次数', 'plain'); daily.setAttribute('aria-label', '改次数：' + k.name)
     daily.onclick = act(async () => { const n = prompt(k.name + ' 每天能发几次，1 到 500：', k.daily); if (n !== null) await api('/key', { id: k.id, do: 'daily', daily: Number(n) }) })
-    li.append(el('span', `${k.name}：${k.enabled ? '可用' : '已停用'}，今天剩 ${k.left}/${k.daily} 次，${k.n} 条${k.busy ? '，正在答' : ''}`),
+    li.append(el('span', `${k.name}：${k.enabled ? '可用' : '已停用'}，今天剩 ${k.left}/${k.daily} 次`),
       k.enabled ? btn('停用', 'disable', 'plain') : btn('启用', 'enable', 'plain'),
       daily,
       btn('换密钥', 'rotate', 'plain', `${k.name} 手里的旧密钥会马上失效。继续？`),
-      btn('清空重开', 'reset', 'danger', `删掉 ${k.name} 的全部对话，换一个新会话。不能恢复。继续？`),
-      btn('删除', 'delete', 'danger', `删掉 ${k.name} 的密钥和全部对话。不能恢复。继续？`))
+      btn('删除', 'delete', 'danger', `删掉 ${k.name} 的密钥，对局会留着。继续？`))
     return li
   }))
   if (!d.keys.length) $('keys').append(el('li', '还没有密钥，在上面新建一个。'))
+  $('talks').replaceChildren(...d.talks.map(t => {
+    const li = el('li'), b = el('button', '删除', 'danger'); b.setAttribute('aria-label', '删除：' + t.title)
+    b.onclick = act(async () => { if (confirm(`删掉对局“${t.title}”和里面的全部对话。不能恢复。继续？`)) await api('/drop', { id: t.id }) })
+    li.append(el('span', `${t.title}：${t.n} 条${t.busy ? '，正在答' : ''}`), b)
+    return li
+  }))
+  if (!d.talks.length) $('talks').append(el('li', '还没有对局。'))
 }
 
 $('toggle').onclick = act(() => api('/service', { on: !on }))

@@ -17,7 +17,7 @@
       <label for="tok">模型网关密钥，存下后不再显示</label>
       <div class="row"><input id="tok" type="password" autocomplete="off" required><button>保存</button></div>
     </form>
-    <h2>对局密钥</h2>
+    <h2>密钥</h2>
     <form id="new">
       <div class="row">
         <label>名字，所有人看得到 <input id="name" maxlength="20" required></label>
@@ -26,7 +26,9 @@
       </div>
     </form>
     <p id="fresh" role="status"></p>
-    <ul id="keys"></ul>
+    <ul id="keys" class="list"></ul>
+    <h2>对局</h2>
+    <ul id="talks" class="list"></ul>
   </div>
   <p id="error" role="alert"></p>
 </main>

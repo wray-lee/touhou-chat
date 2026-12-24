@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e }
-let key = localStorage.getItem('key') || '', me = null, open = 0, last = 0, first = null, on = false, name = '', busy = false
+let key = localStorage.getItem('key') || '', me = null, open = 0, fresh = false, last = 0, on = false, busy = false // fresh: the next message starts a new talk
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { ...(key && { 'X-Key': key }), ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) })
@@ -44,55 +44,53 @@ function turn(who, text, looked, at) {
   return t
 }
 
-function clear() { last = 0; first = null; $('log').replaceChildren() }
-function show(id) { if (id === open) return; open = id; name = ''; busy = false; clear(); history.replaceState(null, '', '#' + id); refresh() }
+function clear() { last = 0; busy = false; $('log').replaceChildren() }
+function show(id) { if (id && id === open) return; open = id; fresh = !id; clear(); history.replaceState(null, '', '#' + (id || '')); refresh() }
 
 async function talks() {
   const d = await api('/api/talks')
   on = d.on
   $('state').textContent = on ? '开放中。有密钥的人能说话，所有人都能看。' : '现在没开放，只能看以前的对局。'
   $('talks').replaceChildren(...d.talks.map(t => {
-    const li = el('li'), b = el('button', t.name)
+    const li = el('li'), b = el('button', t.title)
     b.append(el('small', t.busy ? '{BOT_NAME} 正在答' : t.n + ' 条', t.busy ? 'busy' : ''))
     if (t.id === open) b.setAttribute('aria-current', 'true')
     b.onclick = () => show(t.id)
     li.append(b)
     return li
   }))
-  if (!d.talks.length) $('talks').append(el('li', '还没有人上场'))
-  if (!open) { const want = Number(location.hash.slice(1)); const t = d.talks.find(t => t.id === want) || (me && { id: me.id }) || d.talks[0]; if (t) show(t.id) }
+  if (!d.talks.length) $('talks').append(el('li', '还没有对局'))
+  if (!open && !fresh) { const want = Number(location.hash.slice(1)); const t = d.talks.find(t => t.id === want) || d.talks[0]; if (t) show(t.id) }
 }
 
 async function talk() {
-  if (!open) return
+  if (!open) { $('who').textContent = me ? '新对局' : '还没有对局'; $('log').replaceChildren(el('p', me ? '写下第一句，就开一局新的。' : '填好密钥就能开第一局。')); return }
   const id = open, box = $('log'), d = await api(`/api/talk?id=${id}&after=${last}`)
   if (id !== open) return
-  if (first !== null && d.first !== first) { clear(); first = d.first; return talk() } // the admin started this one over
-  first = d.first; name = d.name; busy = !!d.live
-  $('who').textContent = name + ' 对 {BOT_NAME}'
+  busy = !!d.live
+  $('who').textContent = d.title
   const wide = getComputedStyle(box).overflowY === 'auto', low = box.scrollHeight - box.scrollTop - box.clientHeight < 80
   box.querySelector('.now')?.remove()
-  for (const m of d.msgs) { if (m.id <= last) continue; /* two refreshes can overlap */ box.append(turn(m.role === 'user' ? name : m.role === 'claude' ? '{BOT_NAME}' : '提示', m.text, m.role === 'claude' ? m.looked : null, m.at)); last = m.id }
+  for (const m of d.msgs) { if (m.id <= last) continue; /* two refreshes can overlap */ box.append(turn(m.role === 'user' ? m.name : m.role === 'claude' ? '{BOT_NAME}' : '提示', m.text, m.role === 'claude' ? m.looked : null, m.at)); last = m.id }
   if (d.live) { const t = turn('{BOT_NAME}', d.live.text || '在想', d.live.looked); t.classList.add('now'); t.setAttribute('aria-hidden', 'true'); box.append(t) }
-  if (!last && !d.live) box.replaceChildren(el('p', '这一局还没开始。'))
-  else box.querySelector(':scope > p')?.remove()
+  box.querySelector(':scope > p')?.remove()
   if (wide && low) box.scrollTop = box.scrollHeight
 }
 
 function form() {
   $('enter').hidden = !!me; $('say').hidden = !me
   if (!me) return
-  const mine = open === me.id || !open
-  $('mine').hidden = mine
-  $('left').textContent = me.name + '，今天还能发 ' + me.left + ' 次'
-  $('say').querySelector('button').disabled = !on || !mine || busy || me.left <= 0
+  const wait = !on ? '服务没开放，现在发不了，要等站长打开' : me.left <= 0 ? '今天的次数用完了，明天再来' : busy ? '这一局正在答，答完才能接着发' : ''
+  $('left').textContent = me.name + '：' + (wait || '今天还能发 ' + me.left + ' 次')
+  $('fresh').hidden = !open
+  $('say').querySelector('button').disabled = !!wait
 }
 
 let timer
 async function refresh() {
   clearTimeout(timer)
   try { await talks(); await talk() }
-  catch (e) { if (e.status === 404) { open = 0; clear(); $('who').textContent = '还没选对局' } else $('state').textContent = '连不上，正在重试。' }
+  catch (e) { if (e.status === 404) { show(0); fresh = false; return } $('state').textContent = '连不上，正在重试。' }
   form()
   clearTimeout(timer)
   timer = setTimeout(refresh, document.hidden ? 15000 : busy ? 1000 : 4000)
@@ -100,13 +98,13 @@ async function refresh() {
 
 async function login() {
   if (!key) return
-  try { me = await api('/api/me'); localStorage.setItem('key', key); show(me.id) }
+  try { me = await api('/api/me'); localStorage.setItem('key', key) }
   catch (e) { if (e.status === 401) { key = ''; localStorage.removeItem('key') } $('error').textContent = e.message }
 }
 
-$('enter').onsubmit = async e => { e.preventDefault(); $('error').textContent = ''; key = $('key').value.trim(); $('key').value = ''; await login(); form(); if (me) $('text').focus() }
+$('enter').onsubmit = async e => { e.preventDefault(); $('error').textContent = ''; key = $('key').value.trim(); $('key').value = ''; await login(); await refresh(); if (me) $('text').focus() }
 $('leave').onclick = () => { key = ''; me = null; localStorage.removeItem('key'); form(); $('key').focus() }
-$('mine').onclick = () => { show(me.id); $('text').focus() }
+$('fresh').onclick = () => { show(0); $('text').focus() }
 $('text').onkeydown = e => {
   if (e.key !== 'Enter' || e.shiftKey) return
   e.preventDefault()
@@ -119,7 +117,7 @@ $('say').onsubmit = async e => {
   const text = $('text').value.trim()
   if (!text) return
   $('say').querySelector('button').disabled = true
-  try { me.left = (await api('/api/say', { text })).left; $('text').value = '' }
+  try { const r = await api('/api/say', { text, talk: open }); me.left = r.left; $('text').value = ''; if (!open) return show(r.talk) }
   catch (x) { $('error').textContent = x.message; if (x.status === 401) $('leave').click() }
   refresh()
 }

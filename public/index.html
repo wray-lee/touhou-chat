@@ -14,16 +14,16 @@
     <ul id="talks"></ul>
   </nav>
   <section aria-labelledby="who">
-    <h2 id="who">还没选对局</h2>
+    <h2 id="who"></h2>
     <div id="log" role="log" tabindex="0" aria-labelledby="who"></div>
     <form id="enter">
-      <label for="key">有密钥就能上场，没有也能看</label>
-      <div class="row"><input id="key" type="password" autocomplete="off" required><button>上场</button></div>
+      <label for="key">填密钥才能说话，不填也能看</label>
+      <div class="row"><input id="key" type="password" autocomplete="off" required><button>确定</button></div>
     </form>
     <form id="say" hidden>
       <label for="text">出题或接招</label>
-      <textarea id="text" maxlength="2000" rows="3" required></textarea>
-      <div class="row"><button>发送</button><span id="left"></span><button type="button" id="mine" class="plain" hidden>回到我的对局</button><button type="button" id="leave" class="plain">退场</button></div>
+      <textarea id="text" aria-describedby="left" maxlength="2000" rows="3" required></textarea>
+      <div class="row"><button>发送</button><span id="left"></span><button type="button" id="fresh" class="plain" hidden>开新对局</button><button type="button" id="leave" class="plain">收起密钥</button></div>
     </form>
     <p id="error" role="alert"></p>
   </section>
